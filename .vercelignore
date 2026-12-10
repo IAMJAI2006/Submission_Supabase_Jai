@@ -1,0 +1,10 @@
+.git/
+.openai/
+.sites-runtime/
+.vercel/
+dist/.openai/
+work/
+outputs/
+node_modules/
+.env*
+.DS_Store

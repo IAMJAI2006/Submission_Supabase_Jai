@@ -1,0 +1,6 @@
+work/
+outputs/
+.DS_Store
+.sites-runtime/
+.vercel/
+.env*

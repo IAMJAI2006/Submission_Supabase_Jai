@@ -1,0 +1,7 @@
+project_id = "spark-finder"
+
+[functions.submit-score]
+verify_jwt = true
+
+[functions.spark-challenge]
+verify_jwt = true

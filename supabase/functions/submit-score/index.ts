@@ -1,0 +1,30 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { corsHeaders, json } from "../_shared/cors.ts";
+const allowedScores: Record<string, number> = { sprint: 5, stack: 5, melody: 4, catch: 10 };
+Deno.serve(async (request) => {
+  if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+  const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) return json({ error: "Sign in anonymously before saving a score." }, 401);
+  const url = Deno.env.get("SUPABASE_URL"), anonKey = Deno.env.get("SUPABASE_ANON_KEY"), serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !anonKey || !serviceKey) return json({ error: "Score service is not configured." }, 503);
+  const verifier = createClient(url, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
+  const { data: authData, error: authError } = await verifier.auth.getUser(token);
+  if (authError || !authData.user) return json({ error: "Your player session expired. Refresh and try again." }, 401);
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return json({ error: "Invalid score data." }, 400); }
+  const gameId = body.game_id, score = body.score, elapsed = body.elapsed_seconds, won = body.won;
+  const name = typeof body.player_name === "string" ? body.player_name.trim() : "";
+  if (typeof gameId !== "string" || !(gameId in allowedScores) || !Number.isInteger(score) || Number(score) < 0 || Number(score) > allowedScores[gameId]) return json({ error: "That score is outside the game limits." }, 400);
+  if (typeof elapsed !== "number" || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 180 || typeof won !== "boolean") return json({ error: "Invalid round result." }, 400);
+  if ((won && Number(score) !== allowedScores[gameId]) || (!won && Number(score) === allowedScores[gameId])) return json({ error: "The result does not match the game’s scoring rules." }, 400);
+  if (!/^[\p{L}\p{N} _-]{2,20}$/u.test(name)) return json({ error: "Use a 2–20 character nickname without contact details." }, 400);
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const { count, error: countError } = await admin.from("leaderboard_scores").select("id", { count: "exact", head: true }).eq("user_id", authData.user.id).gt("created_at", cutoff);
+  if (countError) return json({ error: "Could not check score limits." }, 500);
+  if ((count || 0) >= 12) return json({ error: "Please wait a minute before saving more rounds." }, 429);
+  const { error } = await admin.from("leaderboard_scores").insert({ user_id: authData.user.id, player_name: name, game_id: gameId, score, elapsed_seconds: Math.round(elapsed * 100) / 100, won });
+  if (error) return json({ error: "Could not save this score." }, 500);
+  return json({ saved: true });
+});
